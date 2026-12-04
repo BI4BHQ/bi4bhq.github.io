@@ -40,12 +40,11 @@ jobs:
 
           endpoint = "https://api-free.deepl.com/v2/translate"
 
-          def translate(text, target, is_html=False):
+                    def translate(text, target, is_html=False):
               if not isinstance(text, str) or not text.strip():
                   return text or ""
 
               fields = {
-                  "auth_key": key,
                   "text": text,
                   "source_lang": "ZH",
                   "target_lang": target,
@@ -59,6 +58,7 @@ jobs:
                   endpoint,
                   data=data,
                   headers={
+                      "Authorization": f"DeepL-Auth-Key {key}",
                       "Content-Type": "application/x-www-form-urlencoded"
                   },
                   method="POST",
