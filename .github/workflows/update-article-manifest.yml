@@ -1,3 +1,4 @@
+
 name: Update Article Manifest
 
 on:
@@ -28,7 +29,6 @@ jobs:
           import json
           import os
           import time
-          import urllib.parse
           import urllib.request
           from pathlib import Path
 
@@ -36,44 +36,70 @@ jobs:
           key = os.environ.get("DEEPL_AUTH_KEY", "").strip()
 
           if not key:
-              raise SystemExit("Missing GitHub Actions secret: DEEPL_AUTH_KEY")
+              raise SystemExit("Missing DEEPL_AUTH_KEY")
 
           endpoint = "https://api-free.deepl.com/v2/translate"
+
+          style_version = "literary-v1"
+
+          instructions = {
+              "EN-US": [
+                  "Translate as elegant, natural literary English, not literally. Preserve the author's meaning, imagery, emotion and subtle tone. Use fluent essay-style prose. Never invent or omit ideas."
+              ],
+              "IT": [
+                  "Traduci in un italiano letterario, elegante e naturale, non letterale. Conserva significato, immagini, emozioni e sfumature dell'autore. Non aggiungere né omettere idee."
+              ]
+          }
+
+          context = (
+              "A personal reflective blog by a Chinese amateur-radio operator. "
+              "The writing may be lyrical, nostalgic, intimate or philosophical. "
+              "BI4BHQ is a callsign and must remain unchanged. Preserve QSO, "
+              "QSL, QTH, RST and UTC."
+          )
 
           def translate(text, target, is_html=False):
               if not isinstance(text, str) or not text.strip():
                   return text or ""
 
-              fields = {
-                  "text": text,
+              payload = {
+                  "text": [text],
                   "source_lang": "ZH",
                   "target_lang": target,
+                  "context": context,
+                  "custom_instructions": instructions[target]
               }
 
               if is_html:
-                  fields["tag_handling"] = "html"
+                  payload["tag_handling"] = "html"
+                  payload["tag_handling_version"] = "v2"
 
-              data = urllib.parse.urlencode(fields).encode("utf-8")
               request = urllib.request.Request(
                   endpoint,
-                  data=data,
+                  data=json.dumps(
+                      payload, ensure_ascii=False
+                  ).encode("utf-8"),
                   headers={
                       "Authorization": f"DeepL-Auth-Key {key}",
-                      "Content-Type": "application/x-www-form-urlencoded"
+                      "Content-Type": "application/json"
                   },
-                  method="POST",
+                  method="POST"
               )
 
               for attempt in range(3):
                   try:
-                      with urllib.request.urlopen(request, timeout=60) as response:
+                      with urllib.request.urlopen(
+                          request, timeout=60
+                      ) as response:
                           result = json.loads(
                               response.read().decode("utf-8")
                           )
                       return result["translations"][0]["text"]
-                  except Exception:
+                  except Exception as error:
                       if attempt == 2:
-                          raise
+                          raise RuntimeError(
+                              f"Translation failed ({target}): {error}"
+                          ) from error
                       time.sleep(2 ** attempt)
 
           for path in sorted(root.glob("*.json")) if root.exists() else []:
@@ -88,11 +114,11 @@ jobs:
               title = data.get("title", "")
               body = data.get("body", "")
 
-              source = json.dumps(
-                  {"title": title, "body": body},
-                  ensure_ascii=False,
-                  sort_keys=True,
-              )
+              source = json.dumps({
+                  "title": title,
+                  "body": body,
+                  "style": style_version
+              }, ensure_ascii=False, sort_keys=True)
 
               source_hash = hashlib.sha256(
                   source.encode("utf-8")
@@ -104,21 +130,25 @@ jobs:
                       "title_en", "body_en", "title_it", "body_it"
                   ))
               ):
-                  print(f"Translations unchanged: {path.name}")
+                  print(f"Unchanged: {path.name}")
                   continue
 
-              print(f"Translating: {path.name}")
+              print(f"Literary translation: {path.name}")
 
               data["title_en"] = translate(title, "EN-US")
-              data["body_en"] = translate(body, "EN-US", is_html=True)
+              data["body_en"] = translate(
+                  body, "EN-US", is_html=True
+              )
               data["title_it"] = translate(title, "IT")
-              data["body_it"] = translate(body, "IT", is_html=True)
+              data["body_it"] = translate(
+                  body, "IT", is_html=True
+              )
 
               data["_translation_source_hash"] = source_hash
 
               path.write_text(
                   json.dumps(data, ensure_ascii=False, indent=2) + "\n",
-                  encoding="utf-8",
+                  encoding="utf-8"
               )
           PY
 
@@ -167,6 +197,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add content/articles assets/articles/manifest.json
           git diff --cached --quiet || (
-            git commit -m "Automatically translate articles and update manifest" &&
+            git commit -m "Improve literary article translations" &&
             git push
           )
