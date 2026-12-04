@@ -15,10 +15,112 @@ permissions:
 jobs:
   build-manifest:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Automatically translate published articles
+        env:
+          DEEPL_AUTH_KEY: ${{ secrets.DEEPL_AUTH_KEY }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import time
+          import urllib.parse
+          import urllib.request
+          from pathlib import Path
+
+          root = Path("content/articles")
+          key = os.environ.get("DEEPL_AUTH_KEY", "").strip()
+
+          if not key:
+              raise SystemExit("Missing GitHub Actions secret: DEEPL_AUTH_KEY")
+
+          endpoint = "https://api-free.deepl.com/v2/translate"
+
+          def translate(text, target, is_html=False):
+              if not isinstance(text, str) or not text.strip():
+                  return text or ""
+
+              fields = {
+                  "auth_key": key,
+                  "text": text,
+                  "source_lang": "ZH",
+                  "target_lang": target,
+              }
+
+              if is_html:
+                  fields["tag_handling"] = "html"
+
+              data = urllib.parse.urlencode(fields).encode("utf-8")
+              request = urllib.request.Request(
+                  endpoint,
+                  data=data,
+                  headers={
+                      "Content-Type": "application/x-www-form-urlencoded"
+                  },
+                  method="POST",
+              )
+
+              for attempt in range(3):
+                  try:
+                      with urllib.request.urlopen(request, timeout=60) as response:
+                          result = json.loads(
+                              response.read().decode("utf-8")
+                          )
+                      return result["translations"][0]["text"]
+                  except Exception:
+                      if attempt == 2:
+                          raise
+                      time.sleep(2 ** attempt)
+
+          for path in sorted(root.glob("*.json")) if root.exists() else []:
+              data = json.loads(path.read_text(encoding="utf-8"))
+
+              if not isinstance(data, dict):
+                  continue
+
+              if data.get("status") != "published":
+                  continue
+
+              title = data.get("title", "")
+              body = data.get("body", "")
+
+              source = json.dumps(
+                  {"title": title, "body": body},
+                  ensure_ascii=False,
+                  sort_keys=True,
+              )
+
+              source_hash = hashlib.sha256(
+                  source.encode("utf-8")
+              ).hexdigest()
+
+              if (
+                  data.get("_translation_source_hash") == source_hash
+                  and all(data.get(field) for field in (
+                      "title_en", "body_en", "title_it", "body_it"
+                  ))
+              ):
+                  print(f"Translations unchanged: {path.name}")
+                  continue
+
+              print(f"Translating: {path.name}")
+
+              data["title_en"] = translate(title, "EN-US")
+              data["body_en"] = translate(body, "EN-US", is_html=True)
+              data["title_it"] = translate(title, "IT")
+              data["body_it"] = translate(body, "IT", is_html=True)
+
+              data["_translation_source_hash"] = source_hash
+
+              path.write_text(
+                  json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+                  encoding="utf-8",
+              )
+          PY
 
       - name: Generate article manifest
         run: |
@@ -31,19 +133,26 @@ jobs:
           output.parent.mkdir(parents=True, exist_ok=True)
 
           articles = []
+
           for path in sorted(root.glob("*.json")) if root.exists() else []:
               try:
                   data = json.loads(path.read_text(encoding="utf-8"))
               except (json.JSONDecodeError, OSError):
                   continue
+
               if not isinstance(data, dict):
                   continue
+
               articles.append({
                   "title": data.get("title", ""),
+                  "title_en": data.get("title_en", ""),
+                  "title_it": data.get("title_it", ""),
                   "date": data.get("date", ""),
                   "status": data.get("status", "draft"),
                   "cover": data.get("cover", ""),
-                  "body": data.get("body", "")
+                  "body": data.get("body", ""),
+                  "body_en": data.get("body_en", ""),
+                  "body_it": data.get("body_it", "")
               })
 
           output.write_text(
@@ -52,12 +161,12 @@ jobs:
           )
           PY
 
-      - name: Commit manifest
+      - name: Commit translations and manifest
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add assets/articles/manifest.json
+          git add content/articles assets/articles/manifest.json
           git diff --cached --quiet || (
-            git commit -m "Update article manifest" &&
+            git commit -m "Automatically translate articles and update manifest" &&
             git push
           )
