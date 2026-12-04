@@ -40,7 +40,7 @@ jobs:
 
           endpoint = "https://api-free.deepl.com/v2/translate"
 
-                    def translate(text, target, is_html=False):
+          def translate(text, target, is_html=False):
               if not isinstance(text, str) or not text.strip():
                   return text or ""
 
